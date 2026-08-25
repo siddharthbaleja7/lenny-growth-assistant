@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
+from app.agent.greeting import greeting_reply
 from app.agent.qa import answer_question
 from app.agent.router import classify_intent
 from app.agent.skills.artifact_gen import generate_artifact, infer_artifact_type
@@ -156,7 +157,9 @@ def send_message(
         if m.role in ("user", "assistant")
     ]
 
-    if decision.intent == "write_essay":
+    if decision.intent == "greeting":
+        result = greeting_reply()
+    elif decision.intent == "write_essay":
         result = generate_essay(body.content, history=history, settings=settings)
     elif decision.intent == "generate_artifact":
         result = generate_artifact(

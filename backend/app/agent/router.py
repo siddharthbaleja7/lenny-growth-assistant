@@ -1,4 +1,4 @@
-# Intent router: answer_question / write_essay / generate_artifact.
+# Intent router: greeting / answer_question / write_essay / generate_artifact.
 # See architecture.md section 5 ("Agent routing").
 #
 # Routing approach — rule-based (keyword) classification, deliberately NOT an LLM call:
@@ -17,10 +17,41 @@
 # answer_question). Acceptable for this scope — see PRD assumptions — and easy to extend by
 # adding phrases to the keyword lists below without touching the dispatch logic.
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
-Intent = Literal["answer_question", "write_essay", "generate_artifact"]
+Intent = Literal["greeting", "answer_question", "write_essay", "generate_artifact"]
+
+# Greeting/small-talk — checked first, but gated on message length (see classify_intent): a
+# short message containing one of these is almost certainly small talk ("hi", "thanks!", "what
+# can you do?"), while a longer message that happens to contain "hi" or "hey" mid-sentence is
+# almost certainly a real question, not small talk. Deliberately narrow and additive — this
+# never overrides or loosens the "answer only from retrieved content" guarantee for anything
+# that isn't small talk; it only gives small talk somewhere to go that isn't a failed retrieval.
+_GREETING_KEYWORDS = [
+    "hello",
+    "hi",
+    "hey",
+    "howdy",
+    "yo",
+    "thanks",
+    "thank you",
+    "thx",
+    "who are you",
+    "what are you",
+    "what can you do",
+    "what do you do",
+    "how does this work",
+]
+_GREETING_MAX_WORDS = 8
+
+# Word-boundary matching, not plain substring `in`: short greeting words are substrings of
+# common English words ("hi" in "this"/"think"/"which", "yo" in "you", "hey" in "they") — a bare
+# `in` check misrouted ordinary questions as greetings. The multi-word essay/artifact keywords
+# below don't have this problem (they're specific enough not to collide), so only greeting
+# matching needs the stricter word-boundary regex.
+_GREETING_PATTERNS = [re.compile(rf"\b{re.escape(kw)}\b") for kw in _GREETING_KEYWORDS]
 
 # Checked in this order — essay/artifact keywords are checked before falling through to the
 # answer_question default, so a message matching neither list still gets a real, useful default.
@@ -57,7 +88,12 @@ class RoutingDecision:
 
 
 def classify_intent(message: str) -> RoutingDecision:
-    lowered = message.lower()
+    lowered = message.lower().strip()
+
+    if len(lowered.split()) <= _GREETING_MAX_WORDS:
+        for keyword, pattern in zip(_GREETING_KEYWORDS, _GREETING_PATTERNS):
+            if pattern.search(lowered):
+                return RoutingDecision(intent="greeting", matched_keyword=keyword)
 
     for keyword in _ESSAY_KEYWORDS:
         if keyword in lowered:

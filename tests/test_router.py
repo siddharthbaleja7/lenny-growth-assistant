@@ -1,6 +1,28 @@
 from app.agent.router import classify_intent
 
 
+def test_classifies_short_greetings():
+    for message in ["hello", "hi", "hey there", "hi!", "thanks", "thank you!", "who are you?"]:
+        decision = classify_intent(message)
+        assert decision.intent == "greeting", f"{message!r} should classify as greeting, got {decision.intent}"
+
+
+def test_classifies_what_can_you_do():
+    decision = classify_intent("what can you do?")
+    assert decision.intent == "greeting"
+    assert decision.matched_keyword == "what can you do"
+
+
+def test_long_message_containing_greeting_word_is_not_a_greeting():
+    # "hey" appears mid-sentence, but this is a real, substantive question — length gate should
+    # prevent it from being misclassified as small talk.
+    decision = classify_intent(
+        "hey, I've been thinking about this for a while — how should I actually think about "
+        "building a growth model for a two-sided marketplace business from scratch?"
+    )
+    assert decision.intent == "answer_question"
+
+
 def test_classifies_plain_question_as_answer_question():
     decision = classify_intent("How should I think about marketplace liquidity?")
     assert decision.intent == "answer_question"

@@ -266,6 +266,44 @@ def test_artifact_gen_skips_model_call_entirely_when_ungrounded():
     mock_get_provider.assert_not_called()
 
 
+# --- Greeting/small-talk: no retrieval, no citation requirement — additive, not a loosening ----
+
+
+def test_greeting_never_calls_retrieval_but_a_real_question_still_does():
+    session_id = _create_session()
+
+    with patch("app.agent.qa.retrieve") as mock_retrieve:
+        response = client.post(f"/sessions/{session_id}/messages", json={"content": "hey, what can you do?"})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["intent"] == "greeting"
+        assert body["sources"] == []
+        assert "Sources:" not in body["content"]
+        mock_retrieve.assert_not_called()
+
+    with patch("app.agent.qa.retrieve") as mock_retrieve:
+        mock_retrieve.return_value = []
+        response = client.post(
+            f"/sessions/{session_id}/messages",
+            json={"content": "How should I think about pricing for a marketplace business?"},
+        )
+        assert response.status_code == 200
+        assert response.json()["intent"] == "answer_question"
+        mock_retrieve.assert_called_once()
+
+
+def test_greeting_reply_is_persisted_like_any_other_message():
+    session_id = _create_session()
+    response = client.post(f"/sessions/{session_id}/messages", json={"content": "thanks!"})
+    assert response.status_code == 200
+    assert response.json()["artifact_id"] is None
+
+    detail = client.get(f"/sessions/{session_id}").json()
+    assistant_message = next(m for m in detail["messages"] if m["role"] == "assistant")
+    assert assistant_message["content"] == response.json()["content"]
+    assert assistant_message["provider_used"] is None
+
+
 # --- Full end-to-end resilience: missing API key / Ollama unreachable (NOT mocked) -------------
 # These exercise the real retrieval call and a real failed provider call, via a get_settings
 # override — proving the actual failure path works end-to-end, not just that a mock was wired.
