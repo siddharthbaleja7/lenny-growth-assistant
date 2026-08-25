@@ -1,0 +1,67 @@
+# Ollama is NOT containerized here — it runs on the host (see README / architecture.md
+# "Deployment topology"). GPU/Metal acceleration doesn't reliably pass through to Docker on
+# most evaluator machines, so the backend reaches it via host.docker.internal:11434 when
+# MODEL_PROVIDER=ollama. Start it separately with `ollama serve` + `ollama pull llama3.1:8b`.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lenny}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lenny}
+      POSTGRES_DB: ${POSTGRES_DB:-lenny_growth_assistant}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lenny}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ./backend is bind-mounted into /app and uvicorn runs with --reload, so Python code edits
+  # are picked up live — no rebuild needed. Only rebuild when requirements.txt changes.
+  # scripts/ and data/ are mounted too so `docker compose exec backend python
+  # scripts/ingest.py [--refresh]` can run against this container's Python deps
+  # (sentence-transformers etc.) without a separate local install.
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-lenny}:${POSTGRES_PASSWORD:-lenny}@postgres:5432/${POSTGRES_DB:-lenny_growth_assistant}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./scripts:/app/scripts
+      - ./data:/app/data
+      - ./tests:/app/tests
+    depends_on:
+      postgres:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ./frontend is bind-mounted into /app so Vite's dev server hot-reloads on edits — no
+  # rebuild needed. The anonymous /app/node_modules volume keeps the container's own
+  # (container-platform-built) node_modules instead of being shadowed by the host's.
+  # Only rebuild when package.json changes.
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
