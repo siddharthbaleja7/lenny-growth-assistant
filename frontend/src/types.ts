@@ -18,6 +18,7 @@ export interface MessageOut {
   provider_used: ModelProvider | null;
   model_name: string | null;
   created_at: string;
+  artifact_id: string | null;
 }
 
 export interface SessionDetail {

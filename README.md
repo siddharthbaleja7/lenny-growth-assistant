@@ -145,3 +145,8 @@ docker compose exec backend python -m pytest
 - **Code edits not showing up**: `backend/` and `frontend/` are bind-mounted with hot-reload
   (uvicorn `--reload`, Vite HMR) — no rebuild needed for code changes. Only run
   `docker compose build` when `requirements.txt` or `package.json` changes.
+- **A retrieval/ingest call fails with a `huggingface.co` DNS error**: the embedding model
+  (`all-MiniLM-L6-v2`) downloads on first use and is cached in the `hf_cache` Docker volume so
+  it survives container recreation — but the very first download still needs network access.
+  If it fails on a flaky connection, just retry the request; once cached, embedding works fully
+  offline (no repeat network calls) for the life of that volume.

@@ -43,6 +43,7 @@ def _get_session_or_404(db: DBSession, session_id: uuid.UUID) -> SessionModel:
     try:
         session = db.get(SessionModel, session_id)
     except SQLAlchemyError as exc:
+        logger.warning("db_error", op="get_session", session_id=str(session_id), error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not look up the session.", 503) from exc
     if session is None:
         raise AppError("SESSION_NOT_FOUND", f"No session with id {session_id}.", 404)
@@ -62,6 +63,7 @@ def create_session(
         db.refresh(session)
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.warning("db_error", op="create_session", error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not create the session.", 503) from exc
 
     logger.info("session_created", session_id=str(session.id), provider=session.model_provider)
@@ -73,6 +75,7 @@ def list_sessions(db: DBSession = Depends(get_db)) -> SessionListResponse:
     try:
         rows = db.query(SessionModel).order_by(SessionModel.updated_at.desc()).all()
     except SQLAlchemyError as exc:
+        logger.warning("db_error", op="list_sessions", error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not list sessions.", 503) from exc
     return SessionListResponse(sessions=[_session_summary(r) for r in rows])
 
@@ -84,8 +87,14 @@ def get_session(session_id: uuid.UUID, db: DBSession = Depends(get_db)) -> Sessi
         messages = (
             db.query(Message).filter_by(session_id=session_id).order_by(Message.created_at).all()
         )
+        artifacts = db.query(Artifact).filter_by(session_id=session_id).all()
     except SQLAlchemyError as exc:
+        logger.warning("db_error", op="get_session_detail", session_id=str(session_id), error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not load session messages.", 503) from exc
+
+    # Per-message artifact linkage: resuming a session needs to know which message produced
+    # which artifact so the frontend can restore the Artifact Viewer, not just the chat text.
+    artifact_id_by_message = {a.message_id: a.id for a in artifacts if a.message_id is not None}
 
     return SessionDetailResponse(
         session_id=session.id,
@@ -98,6 +107,7 @@ def get_session(session_id: uuid.UUID, db: DBSession = Depends(get_db)) -> Sessi
                 provider_used=m.provider_used,
                 model_name=m.model_name,
                 created_at=m.created_at,
+                artifact_id=artifact_id_by_message.get(m.id),
             )
             for m in messages
         ],
@@ -119,6 +129,7 @@ def send_message(
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.warning("db_error", op="save_user_message", session_id=str(session_id), error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not save your message.", 503) from exc
 
     decision = classify_intent(body.content)
@@ -136,6 +147,7 @@ def send_message(
             .all()
         )
     except SQLAlchemyError as exc:
+        logger.warning("db_error", op="load_history", session_id=str(session_id), error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not load conversation history.", 503) from exc
 
     history = [
@@ -208,6 +220,7 @@ def send_message(
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.warning("db_error", op="save_assistant_response", session_id=str(session_id), error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not save the assistant's response.", 503) from exc
 
     logger.info(

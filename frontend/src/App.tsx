@@ -52,14 +52,23 @@ function App() {
 
   const selectSession = (sessionId: string) => {
     setActiveSessionId(sessionId);
-    setActiveArtifactId(null);
     setSendError(null);
     setMobileSidebarOpen(false);
+    setMobileView("chat");
     localStorage.setItem(ACTIVE_SESSION_KEY, sessionId);
     api
       .getSession(sessionId)
-      .then((detail) => setMessages(detail.messages))
-      .catch(() => setMessages([]));
+      .then((detail) => {
+        setMessages(detail.messages);
+        // Restore the most recent artifact this session produced (if any) — resuming a session
+        // should bring back its Artifact Viewer state, not just the chat transcript.
+        const lastWithArtifact = [...detail.messages].reverse().find((m) => m.artifact_id);
+        setActiveArtifactId(lastWithArtifact?.artifact_id ?? null);
+      })
+      .catch(() => {
+        setMessages([]);
+        setActiveArtifactId(null);
+      });
   };
 
   const handleNewChat = async () => {
@@ -71,6 +80,7 @@ function App() {
       setMessages([]);
       setActiveArtifactId(null);
       setMobileSidebarOpen(false);
+      setMobileView("chat");
       localStorage.setItem(ACTIVE_SESSION_KEY, session.session_id);
     } catch (err) {
       setSendError(err instanceof ApiError ? err.message : "Could not start a new chat.");
@@ -101,6 +111,7 @@ function App() {
       provider_used: null,
       model_name: null,
       created_at: new Date().toISOString(),
+      artifact_id: null,
     };
     setMessages((prev) => [...prev, optimisticUser]);
     setSending(true);
@@ -116,6 +127,7 @@ function App() {
           provider_used: response.provider_used,
           model_name: response.model_name,
           created_at: new Date().toISOString(),
+          artifact_id: response.artifact_id,
         },
       ]);
       if (response.artifact_id) {

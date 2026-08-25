@@ -76,6 +76,7 @@ def retrieve(
         stmt = select(TranscriptChunk, distance.label("distance")).order_by(distance).limit(top_k)
         rows = session.execute(stmt).all()
     except SQLAlchemyError as exc:
+        logger.warning("db_error", op="retrieve", query_preview=query[:80], error=str(exc))
         raise AppError("DB_UNAVAILABLE", "Could not query the transcript knowledge base.", 503) from exc
     finally:
         if owns_session:

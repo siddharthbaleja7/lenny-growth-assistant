@@ -26,6 +26,10 @@ services:
   # scripts/ and data/ are mounted too so `docker compose exec backend python
   # scripts/ingest.py [--refresh]` can run against this container's Python deps
   # (sentence-transformers etc.) without a separate local install.
+  # hf_cache is a named volume (not bind-mounted) holding the downloaded embedding model
+  # (all-MiniLM-L6-v2, ~90MB) — without it, every container recreation re-downloads the model
+  # from huggingface.co, which is slow and (found in testing) fails outright on any transient
+  # DNS hiccup even though the embedding pipeline is meant to be offline-capable after first run.
   backend:
     build: ./backend
     restart: unless-stopped
@@ -40,6 +44,7 @@ services:
       - ./scripts:/app/scripts
       - ./data:/app/data
       - ./tests:/app/tests
+      - hf_cache:/root/.cache/huggingface
     depends_on:
       postgres:
         condition: service_healthy
@@ -65,3 +70,4 @@ services:
 
 volumes:
   pgdata:
+  hf_cache:

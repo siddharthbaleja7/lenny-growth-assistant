@@ -31,6 +31,7 @@ class MessageOut(BaseModel):
     provider_used: str | None
     model_name: str | None
     created_at: datetime
+    artifact_id: UUID | None = None
 
 
 class SessionDetailResponse(BaseModel):
