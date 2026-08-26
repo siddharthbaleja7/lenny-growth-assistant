@@ -2,6 +2,7 @@
 # See architecture.md section 4 ("Retrieve") — this is the seam the agent layer calls as a
 # tool; it has no knowledge of which model provider is active.
 
+import re
 import time
 from dataclasses import dataclass
 
@@ -19,8 +20,25 @@ from app.services.embedding import embed_one
 logger = get_logger(__name__)
 
 
+_MAX_PRIOR_TURNS_FOR_RETRIEVAL = 5
+
+# Gate on whether the CURRENT message shows any sign of depending on prior context at all.
+# Found necessary while live-verifying the fix above: augmenting *every* message with recent
+# history — including a genuinely new, unrelated question like "capital of France?" — let a
+# long prior topical turn dominate the combined embedding, so the unrelated question retrieved
+# and then got cited against the PREVIOUS topic's chunks. The model answered "Paris" from its
+# own training data (ignoring the grounding instruction) while the server-side citation
+# guarantee still attached a Dan Hockenmaier marketplace citation to it — a false-citation bug,
+# strictly worse than the honest "not enough information" a standalone query correctly produces.
+# Reference markers below are the actual triggering phrases from the two real bugs this file has
+# had: "this"/"that" (Phase 5's "summarizing this", today's "turn this into an essay"), "what
+# about" (PRD.md Flow C's own stated example, "what about for B2B?").
+_REFERENCE_MARKERS = ["this", "that", "these", "those", "it", "what about", "the above", "previous"]
+_REFERENCE_PATTERNS = [re.compile(rf"\b{re.escape(m)}\b") for m in _REFERENCE_MARKERS]
+
+
 def build_retrieval_query(message: str, history: list[dict] | None) -> str:
-    """Combines the current message with the most recent prior user turn so a topic-referencing
+    """Combines the current message with the last few prior user turns so a topic-referencing
     follow-up ("turn this into an essay", "make an HTML one-pager summarizing this") still embeds
     close to the actual subject matter, not just the formatting instruction itself.
 
@@ -30,13 +48,40 @@ def build_retrieval_query(message: str, history: list[dict] | None) -> str:
     the current message alone silently discards the conversational context that makes "this"
     resolvable — history was already being passed to the model's messages list, just never used
     here for retrieval.
+
+    v1 of this fix used only `prior_user_turns[-1]` (the single immediately-preceding user turn).
+    That regressed as soon as ANY non-topical turn came between the real topic and the follow-up
+    — a greeting, an off-topic question, even a previously-failed generation request — because
+    the query then embedded against that non-topical turn instead of the actual subject.
+    Reproduced live: growth-model question -> "capital of France?" -> "hey" -> "how are you" ->
+    "turn this into an essay" failed, even though the real topic was clearly still the active
+    subject. That sequence has 4 prior user turns before the essay request, with the real topic
+    the *oldest* of the 4 — so a "last 3" window (an earlier, smaller candidate for this fix)
+    would have missed it too and still failed the same way, just after one more turn of padding.
+    Windowing on the last `_MAX_PRIOR_TURNS_FOR_RETRIEVAL` (5) user turns instead covers that
+    exact reproduction with one turn of headroom. This is still a bounded window, not unlimited
+    lookback — a topic buried behind more than 5 non-topical turns would still be lost — but it's
+    a real, measured improvement over "breaks after exactly one interruption," not a claim that
+    this can never regress again for a long enough digression.
+
+    Also found live, immediately after widening the window above: augmenting *every* message
+    with history — not just ones that actually need it — let an unrelated question ("capital of
+    France?") inherit a prior topical turn's chunks and get falsely cited against them. Fixed by
+    gating augmentation on `_REFERENCE_PATTERNS`: only messages that show some sign of depending
+    on prior context ("this", "that", "what about", ...) get history-augmented; a message with no
+    such marker is treated as self-contained and retrieved on its own, so a genuinely new,
+    unrelated question correctly retrieves nothing and gets an honest "not enough information"
+    instead of a wrong citation.
     """
     if not history:
+        return message
+    if not any(pattern.search(message.lower()) for pattern in _REFERENCE_PATTERNS):
         return message
     prior_user_turns = [h["content"] for h in history if h.get("role") == "user"]
     if not prior_user_turns:
         return message
-    return f"{prior_user_turns[-1]}\n\n{message}"
+    recent = prior_user_turns[-_MAX_PRIOR_TURNS_FOR_RETRIEVAL:]
+    return "\n\n".join([*recent, message])
 
 
 @dataclass

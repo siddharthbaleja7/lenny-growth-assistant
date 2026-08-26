@@ -66,3 +66,72 @@ def test_build_retrieval_query_prepends_last_user_turn_for_followups():
 def test_build_retrieval_query_ignores_assistant_only_history():
     history = [{"role": "assistant", "content": "some prior answer"}]
     assert build_retrieval_query("make a doc", history) == "make a doc"
+
+
+def test_build_retrieval_query_survives_non_topical_turns_between_topic_and_followup():
+    # Regression for the v1 fix (build_retrieval_query using only prior_user_turns[-1]): that
+    # version broke as soon as ANY non-topical turn came between the real topic and a follow-up.
+    # Reproduces the exact live sequence that failed: growth-model question -> off-topic question
+    # -> two greetings -> essay request. The real topic is the OLDEST of 4 prior user turns here —
+    # a "last 3" window (a smaller candidate considered for this fix) would still miss it and
+    # still fail the same way.
+    history = [
+        {"role": "user", "content": "How should I think about building a growth model for a marketplace business?"},
+        {"role": "assistant", "content": "Here's a grounded answer about marketplace growth models..."},
+        {"role": "user", "content": "capital of France?"},
+        {"role": "assistant", "content": "I don't have enough information in Lenny's Podcast transcripts to answer that."},
+        {"role": "user", "content": "hey"},
+        {"role": "assistant", "content": "Hey! I'm the Lenny Growth Assistant..."},
+        {"role": "user", "content": "how are you"},
+        {"role": "assistant", "content": "Hey! I'm the Lenny Growth Assistant..."},
+    ]
+    query = build_retrieval_query("turn this into an essay", history)
+    assert "How should I think about building a growth model for a marketplace business?" in query
+    assert "turn this into an essay" in query
+
+
+def test_unrelated_followup_does_not_inherit_prior_topic_context():
+    # Regression found while live-verifying the fix above: augmenting EVERY message with history
+    # (not just ones that need it) let an unrelated question inherit a prior topical turn's
+    # embedding and retrieve/cite that topic's chunks — the model would then answer from its own
+    # knowledge while a wrong citation got attached, strictly worse than "not enough information".
+    history = [
+        {"role": "user", "content": "How should I think about building a growth model for a marketplace business?"},
+        {"role": "assistant", "content": "Here's a grounded answer about marketplace growth models..."},
+    ]
+    query = build_retrieval_query("capital of France?", history)
+    # No reference marker in "capital of France?" -> treated as self-contained, NOT augmented.
+    assert query == "capital of France?"
+    results = retrieve(query)
+    assert results == []
+
+
+def test_what_about_followup_still_gets_augmented():
+    # "what about" is PRD.md Flow C's own stated example of a legitimate context-dependent
+    # follow-up ("what about for B2B?") — confirms the reference-marker gate doesn't overcorrect
+    # into blocking real follow-ups, only genuinely unrelated new questions.
+    history = [
+        {"role": "user", "content": "How should I think about building a growth model for a marketplace business?"},
+        {"role": "assistant", "content": "Here's a grounded answer about marketplace growth models..."},
+    ]
+    query = build_retrieval_query("what about for B2B?", history)
+    assert "How should I think about building a growth model for a marketplace business?" in query
+
+
+def test_essay_request_after_interruptions_still_retrieves_and_grounds():
+    # End-to-end version of the above: confirms retrieve() itself (not just the query string)
+    # surfaces real chunks for the essay request once the interruption sequence has happened.
+    history = [
+        {"role": "user", "content": "How should I think about building a growth model for a marketplace business?"},
+        {"role": "assistant", "content": "Here's a grounded answer about marketplace growth models..."},
+        {"role": "user", "content": "capital of France?"},
+        {"role": "assistant", "content": "I don't have enough information in Lenny's Podcast transcripts to answer that."},
+        {"role": "user", "content": "hey"},
+        {"role": "assistant", "content": "Hey! I'm the Lenny Growth Assistant..."},
+        {"role": "user", "content": "how are you"},
+        {"role": "assistant", "content": "Hey! I'm the Lenny Growth Assistant..."},
+    ]
+    query = build_retrieval_query("turn this into an essay", history)
+    results = retrieve(query)
+    assert len(results) > 0
+    assert any("Hockenmaier" in (r.guest_name or "") for r in results[:3])

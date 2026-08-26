@@ -43,6 +43,11 @@ _GREETING_KEYWORDS = [
     "what can you do",
     "what do you do",
     "how does this work",
+    "how are you",
+    "how's it going",
+    "how are you doing",
+    "what's up",
+    "sup",
 ]
 _GREETING_MAX_WORDS = 8
 

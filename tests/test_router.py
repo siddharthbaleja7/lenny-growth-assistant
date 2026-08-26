@@ -23,6 +23,24 @@ def test_long_message_containing_greeting_word_is_not_a_greeting():
     assert decision.intent == "answer_question"
 
 
+def test_classifies_additional_small_talk_phrases():
+    for message in ["how are you?", "how's it going?", "how are you doing today?", "what's up", "sup"]:
+        decision = classify_intent(message)
+        assert decision.intent == "greeting", f"{message!r} should classify as greeting, got {decision.intent}"
+
+
+def test_sup_does_not_collide_with_real_words_containing_it():
+    # Word-boundary regression check: "sup" is a substring of "support"/"supply"/"suppose" —
+    # confirms the word-boundary fix (added for "hi" in "this") also holds for this new keyword.
+    for message in [
+        "Can you support multiple marketplace supply chains?",
+        "What's the best supply incentive here?",
+        "I suppose the retention curve matters most here",
+    ]:
+        decision = classify_intent(message)
+        assert decision.intent == "answer_question", f"{message!r} incorrectly classified as {decision.intent}"
+
+
 def test_classifies_plain_question_as_answer_question():
     decision = classify_intent("How should I think about marketplace liquidity?")
     assert decision.intent == "answer_question"
