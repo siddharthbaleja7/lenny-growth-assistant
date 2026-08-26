@@ -56,7 +56,7 @@ React (Vite dev server, :5173) → FastAPI backend (:8000) → Postgres 16 + pgv
 ## Install & one-command run
 
 ```bash
-git clone <this-repo> && cd fde-project
+git clone https://github.com/siddharthbaleja7/lenny-growth-assistant.git && cd lenny-growth-assistant
 cp .env.example .env
 # edit .env: at minimum confirm MODEL_PROVIDER (ollama needs no API key; anthropic/groq do)
 
